@@ -7,17 +7,14 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import studio_paths
-ENGINES = {'flow': 'make'}
+ENGINES = {}
 
 class AppTabError(RuntimeError):
     pass
 
 def via(engine):
     names = [x.strip().lower() for x in str(studio_paths.value('site_tab', '')).split(',') if x.strip()]
-    bad = [x for x in names if x not in ENGINES]
-    if bad:
-        raise ValueError('설정 site_tab 에 모르는 엔진이 있습니다: %s(쓸 수 있는 것 = %s)' % (', '.join(bad), ' · '.join(ENGINES)))
-    return ENGINES[engine] if engine in names else ''
+    return ENGINES.get(engine, 'make') if engine in names else ''
 
 def conn_file():
     f = os.environ.get('FLOW_RUNNER_APP_TAB') or ''

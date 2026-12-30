@@ -8,6 +8,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
+import importlib
 import importlib.util
 import awake as _awake
 import studio_paths
@@ -22,7 +23,6 @@ DOWNLOADS_FILE = os.path.join(JOBS_DIR, '_downloads.state')
 IDLE_CLOSE = 120.0
 RETRY_MAX = 2
 ENGINE = 'local'
-LIMIT_NAMES = {'flow': 'Flow', 'flow_image': 'Flow 그림', 'flow_video': 'Flow 영상'}
 MADE_FILE = '_영상출처.json'
 TRY_FILE = '_프롬프트기록.json'
 TRY_KEEP = 12
@@ -35,16 +35,45 @@ def driver():
     import local_queue
     return local_queue
 
-def addon():
-    d = studio_paths.flow_set()
-    if not d:
-        return None
-    if d not in sys.path:
-        sys.path.append(d)
-    import flow_set
-    if flow_set.API != 1:
-        raise RuntimeError('Flow 세트의 판(API %s)이 이 스튜디오와 맞지 않습니다 — 앱을 갱신하거나 세트를 새로 받으세요' % flow_set.API)
-    return flow_set
+def addons():
+    sets = studio_paths.sets()
+    for _n, d in sets:
+        if d not in sys.path:
+            sys.path.append(d)
+    out = [importlib.import_module(n) for n, _d in sets]
+    for a in out:
+        if a.API != 1:
+            raise RuntimeError('%s 세트의 판(API %s)이 이 스튜디오와 맞지 않습니다 — 앱을 갱신하거나 세트를 새로 받으세요' % (a.TITLE, a.API))
+    return out
+
+def __getattr__(name):
+    if name == 'LIMIT_NAMES':
+        return {k: v for a in addons() for k, v in a.LIMIT_NAMES.items()}
+    raise AttributeError(name)
+
+def _choices(job):
+    out = [a for a in addons() if a.takes(job)]
+    sent = [a for a in out if job.get('_%s_sent' % a.NAME)]
+    if sent:
+        return sent[:1]
+    e, kind = (job.get('engine'), 'image' if job.get('cmd') == 'image' else 'video')
+    if isinstance(e, (list, tuple)):
+        return sorted(out, key=lambda a: list(e).index(a.NAME))
+    return sorted(out, key=lambda a: getattr(a, 'RANK', {'image': 1, 'video': 2})[kind])
+
+def _pick(job, lim=None, now=None):
+    cs = _choices(job)
+    if not cs:
+        return (None, None)
+    lim, now = (load_limits() if lim is None else lim, time.time() if now is None else now)
+    hs = []
+    for a in cs:
+        h = a.held(job, lim, now)
+        if not h:
+            return (a, None)
+        hs.append(h)
+    ts = [h['until'] for h in hs if h.get('until')]
+    return (cs[0], {'limits': [x for h in hs for x in h['limits']], 'until': min(ts) if ts else None, 'alt': None, 'why': {k: w for h in hs for k, w in (h.get('why') or {}).items()}})
 
 def _local_image():
     if importlib.util.find_spec('local_image') is None:
@@ -52,9 +81,9 @@ def _local_image():
     import local_image
     return local_image
 
-def engine_of(job):
-    a = addon()
-    if a and a.takes(job):
+def engine_of(job, lim=None, now=None):
+    a = _pick(job, lim, now)[0]
+    if a:
         return a.NAME
     if job.get('cmd') == 'image' and job.get('engine') in (None, ENGINE) and _local_image():
         return ENGINE
@@ -110,9 +139,9 @@ def made_by(video):
 def refuse_here(job):
     if engine_of(job):
         return ''
-    a = addon()
-    if a:
-        return a.REFUSE
+    on = addons()
+    if on:
+        return '이 판에서 그림 · 영상을 만드는 곳은 %s 입니다 — 엔진을 비우거나 그 이름(%s)으로 적으세요' % (' · '.join((a.TITLE for a in on)), ' · '.join((a.NAME for a in on)))
     return '이 판은 사이트에서 그림 · 영상을 만들지 않습니다 — 그림은 이 컴퓨터의 그림 모델(engine local)로 그리거나 가진 파일을 content.image · content.video 에 적고, 나머지 장면은 코드 무기로 만듭니다'
 refuse = refuse_here
 
@@ -123,30 +152,28 @@ def _hhmm(ts):
     return time.strftime('%m-%d %H:%M', time.localtime(ts)) if ts else '?'
 
 def load_limits():
-    a = addon()
-    return a.load_limits() if a else {}
+    return {k: v for a in addons() for k, v in a.load_limits().items()}
 
 def save_limits(d):
-    a = addon()
-    if a:
-        a.save_limits(d)
+    for a in addons():
+        old = a.load_limits()
+        new = {k: v for k, v in d.items() if k in old or k in a.LIMIT_NAMES}
+        if new != old:
+            a.save_limits(new)
 
 def is_limited(lim, eng, now):
     e = (lim or {}).get(eng)
     return bool(isinstance(e, dict) and (not e.get('until') or float(e['until']) > now))
 
 def blocked(job, lim=None, now=None):
-    a = addon()
-    if not a or engine_of(job) != a.NAME:
-        return None
-    return a.held(job, load_limits() if lim is None else lim, time.time() if now is None else now)
+    return _pick(job, lim, now)[1]
 
 def blocked_text(b):
-    a = addon()
-    return ' · '.join(('%s — %s' % (a.LIMIT_NAMES.get(k, k), ((b.get('why') or {}).get(k) or '쉼') + ('(%s 풀림)' % _hhmm(u) if u else '')) for k, u in (b or {}).get('limits') or [])) if a else ''
+    names = __getattr__('LIMIT_NAMES')
+    return ' · '.join(('%s — %s' % (names.get(k, k), ((b.get('why') or {}).get(k) or '쉼') + ('(%s 풀림)' % _hhmm(u) if u else '')) for k, u in (b or {}).get('limits') or []))
 
 def route(job, lim=None, now=None):
-    return None if blocked(job, lim, now) else engine_of(job)
+    return None if blocked(job, lim, now) else engine_of(job, lim, now)
 
 def relay_role():
     return None
@@ -320,12 +347,15 @@ def _one(name, log):
         if sec > 1 and _cancelled(job, name):
             raise Cancelled()
         time.sleep(sec)
-    ext = addon() if base['engine'] != ENGINE else None
+    ext = next((a for a in addons() if a.NAME == base['engine']), None)
+    for a in addons():
+        if a is not ext:
+            a.close()
 
     def stop():
         if _cancelled(job, name):
             raise Cancelled()
-    log('▶ 명령 %s: %s → %s' % (name, 'Flow' if ext else '로컬 그림', job['out']))
+    log('▶ 명령 %s: %s → %s' % (name, ext.TITLE if ext else '로컬 그림', job['out']))
     _awake.set_busy(True)
     t0, tries, again = (time.time(), int(job.get('_try') or 0), None)
     try:
@@ -373,10 +403,10 @@ def serve(log=print, idle_close=IDLE_CLOSE, until=None):
         pass
     with io.open(LOCK, 'w') as f:
         f.write(str(os.getpid()))
-    local_image, ext = (_local_image(), addon())
+    local_image, exts = (_local_image(), addons())
     started = idle = time.time()
     gone = 0.0
-    log('작업자 시작(%s) — 명령 폴더: %s' % (' · '.join((x for x in ('로컬 그림' if local_image else '', ext and ext.TITLE) if x)), JOBS_DIR))
+    log('작업자 시작(%s) — 명령 폴더: %s' % (' · '.join((['로컬 그림'] if local_image else []) + [a.TITLE for a in exts]), JOBS_DIR))
     try:
         while True:
             if restart_requested(started):
@@ -406,8 +436,8 @@ def serve(log=print, idle_close=IDLE_CLOSE, until=None):
             time.sleep(1.0)
     finally:
         _awake.set_busy(False)
-        if ext:
-            ext.close()
+        for a in exts:
+            a.close()
         if local_image:
             local_image.stop(log, '작업자 종료')
         try:

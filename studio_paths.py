@@ -34,8 +34,8 @@ def private(key, default=None):
     return default
 
 
-def flow_set():
-    return HERE
+def sets():
+    return [("flow_set", HERE)]
 
 
 def site():

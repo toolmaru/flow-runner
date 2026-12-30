@@ -177,7 +177,7 @@ def after(e, job, log):
     s, now = (str(e), time.time())
     if isinstance(e, fl.FlowLimit):
         login = e.side == 'flow'
-        _rest(e.side, now + LOGIN_REST if login else e.until, '구글 로그인이 풀렸습니다 — 브라우저에서 다시 로그인하면 이어집니다' if login else s)
+        _rest(e.side, now + LOGIN_REST if login else e.until, '구글 로그인이 풀렸습니다 — 브라우저에서 다시 로그인하면 이어집니다' if login and 'FLOW_LANG' not in s else s)
         return ('wait', {})
     if s.startswith('FLOW_IMAGE_LIMIT'):
         lim = load_limits()

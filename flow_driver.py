@@ -156,7 +156,7 @@ class Flow(object):
         return False
 
     def _goto(self, url):
-        site_wait.goto(self.page, url, 'domcontentloaded')
+        site_wait.goto(self.page, url + ('&' if '?' in url else '?') + 'hl=ko', 'domcontentloaded')
 
     def _href(self):
         try:
@@ -178,6 +178,9 @@ class Flow(object):
             if re.match('https?://[^/]+/about([/?#]|$)', self._href()) or self._visible(self.page.get_by_text(re.compile('^(로그인|Sign in)$')), wait=0):
                 raise FlowLimit('FLOW_LOGGED_OUT — Flow 에 %s 로그인이 풀렸습니다 · 화면 %s' % (self.account or '구글 계정', self._shot('login')))
             raise RuntimeError('FLOW_ACCOUNT_MISMATCH — Flow 화면의 계정이 %s 가 아닙니다 · 화면 %s' % (self.account or '로그인된 계정', self._shot('account')))
+        lang = str(self.page.evaluate('() => document.documentElement.lang') or 'ko')
+        if not lang.startswith('ko'):
+            raise FlowLimit('FLOW_LANG — Flow 화면이 한국어로 열리지 않았습니다(%s) — 구글 계정의 언어를 한국어로 바꾸면 이어집니다' % lang)
 
     def _tour(self):
         return self.page.get_by_role('dialog').get_by_role('button', name=TOUR_SKIP)
