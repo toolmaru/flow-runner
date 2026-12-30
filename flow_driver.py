@@ -175,7 +175,7 @@ class Flow(object):
     def _check_account(self):
         css = 'a[role=button][aria-label*="%s"]' % ('(%s)' % self.account if self.account else '@')
         if not self._visible(self.page.locator(css), wait=15):
-            if self._visible(self.page.get_by_text(re.compile('^(로그인|Sign in)$')), wait=0):
+            if re.match('https?://[^/]+/about([/?#]|$)', self._href()) or self._visible(self.page.get_by_text(re.compile('^(로그인|Sign in)$')), wait=0):
                 raise FlowLimit('FLOW_LOGGED_OUT — Flow 에 %s 로그인이 풀렸습니다 · 화면 %s' % (self.account or '구글 계정', self._shot('login')))
             raise RuntimeError('FLOW_ACCOUNT_MISMATCH — Flow 화면의 계정이 %s 가 아닙니다 · 화면 %s' % (self.account or '로그인된 계정', self._shot('account')))
 
